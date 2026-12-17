@@ -15,5 +15,7 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
 
+    demo_mode: bool = False
+
 
 settings = Settings()

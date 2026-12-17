@@ -191,10 +191,11 @@ function renderDiagnosis(diag, mountEl) {
   const timeSaved = diag.estimated_time_saved_minutes || 0;
 
   mountEl.innerHTML = `
-    <div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <span class="memory-used-badge ${diag.memory_used ? "on" : "off"}">
         ${diag.memory_used ? "● memory used" : "○ no memory used"}
       </span>
+      ${diag.cached ? `<span class="cached-badge" title="Live call failed or was too slow; showing the last known-good response">⚡ cached</span>` : ""}
     </div>
 
     <div>
@@ -263,7 +264,7 @@ function getFirefighterInput() {
   return { alertText, logs };
 }
 
-function renderCompareSummary(diagOff, diagOn, mountEl) {
+function renderCompareSummary(diagOff, diagOn, cached, mountEl) {
   const matched = (diagOn.matched_incidents || []).length;
   const offPct = Math.round((diagOff.confidence ?? 0) * 100);
   const onPct = Math.round((diagOn.confidence ?? 0) * 100);
@@ -276,6 +277,9 @@ function renderCompareSummary(diagOff, diagOn, mountEl) {
     `confidence <strong>${offPct}% → ${onPct}%</strong>`,
     `<strong>~${timeSaved} min</strong> saved`,
   ];
+  if (cached) {
+    parts.push(`<span class="cached-badge" title="Live call failed or was too slow; showing the last known-good response">⚡ cached</span>`);
+  }
   mountEl.innerHTML = parts.join(' <span class="compare-summary-sep">·</span> ');
 }
 
@@ -324,7 +328,7 @@ async function compareHandler() {
     `;
     renderDiagnosis(result.memory_off, $("compare-off"));
     renderDiagnosis(result.memory_on, $("compare-on"));
-    renderCompareSummary(result.memory_off, result.memory_on, $("ff-compare-summary"));
+    renderCompareSummary(result.memory_off, result.memory_on, result.cached, $("ff-compare-summary"));
     $("ff-compare-card").classList.remove("hidden");
     $("ff-compare-card").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) {
@@ -356,6 +360,7 @@ function renderRiskAssessment(risk, mountEl) {
       <span class="memory-used-badge ${risk.memory_used ? "on" : "off"}">
         ${risk.memory_used ? "● memory used" : "○ no memory used"}
       </span>
+      ${risk.cached ? `<span class="cached-badge" title="Live call failed or was too slow; showing the last known-good response">⚡ cached</span>` : ""}
     </div>
 
     <div>
