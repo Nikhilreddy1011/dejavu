@@ -1,6 +1,7 @@
 """FastAPI app: routes and static file serving."""
 
 import asyncio
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +19,7 @@ from scripts.seed import run_seed
 _executor = ThreadPoolExecutor(max_workers=4)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+DEMO_SCENARIOS_PATH = Path(__file__).resolve().parent.parent / "data" / "demo_scenarios.json"
 
 
 @asynccontextmanager
@@ -46,6 +48,15 @@ def health() -> dict:
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/demo-scenarios")
+def demo_scenarios() -> dict:
+    """The holdout scenarios (not seeded into memory) the UI offers to load for a quick demo."""
+    try:
+        return json.loads(DEMO_SCENARIOS_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"scenarios": []}
 
 
 @app.post("/api/memory/seed")

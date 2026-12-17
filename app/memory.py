@@ -9,6 +9,7 @@ this was built against (hindsight-client 1.3.2).
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -325,13 +326,25 @@ class MemoryService:
 
     # -- stats / local seed-progress tracking --------------------------------- #
 
+    def count_documents_by_kind(self, kind: str) -> int | None:
+        """Count distinct retained documents whose metadata["kind"] == kind (e.g. "incident").
+        This is what the UI's "Incidents remembered" counter uses - it reflects the bank's
+        actual current documents, unlike local_counts, which is a running tally of retain
+        calls made and double-counts a document that was seeded, then replaced."""
+        try:
+            resp = self._client.list_documents(bank_id=self.bank_id, limit=500)
+        except ApiException:
+            return None
+        return sum(1 for d in resp.items if (d.document_metadata or {}).get("kind") == kind)
+
     def get_stats(self) -> dict[str, Any]:
-        """Local seed-progress counts, plus Hindsight's own memory-unit total if reachable."""
+        """Local seed-progress counts, plus Hindsight's own counts if reachable."""
         state = self._read_seed_state()
         stats: dict[str, Any] = {
             "bank_id": self.bank_id,
             "local_counts": state.get("counts", {}),
             "last_seeded_at": state.get("last_seeded_at"),
+            "incidents_remembered": self.count_documents_by_kind("incident"),
         }
         try:
             total_resp = self._client.list_memories(bank_id=self.bank_id, limit=1)
@@ -386,31 +399,42 @@ class MemoryService:
         self.close()
 
 
-_shared_memory_service: MemoryService | None = None
+_thread_local = threading.local()
+_all_memory_services: list[MemoryService] = []
+_registry_lock = threading.Lock()
 
 
 def get_memory_service() -> MemoryService:
-    """A process-wide MemoryService, so every caller (agents, routes, scripts)
-    reuses one Hindsight client/HTTP session instead of opening (and leaking) a
-    new one per call. Call close_memory_service() once at shutdown."""
-    global _shared_memory_service
-    if _shared_memory_service is None:
-        _shared_memory_service = MemoryService()
-    return _shared_memory_service
+    """One MemoryService per OS thread, reused across calls on that thread.
+
+    Hindsight's sync client binds its aiohttp session to the event loop of
+    whichever thread first uses it; a single instance shared across threads
+    making concurrent calls (e.g. /api/compare's two worker threads diagnosing
+    ON and OFF in parallel) crashes aiohttp with "Timeout context manager
+    should be used inside a task". Threads here are pool workers (FastAPI's
+    sync-route threadpool, the /api/compare executor), not one-per-request, so
+    this still avoids the original per-request-leak problem."""
+    instance = getattr(_thread_local, "memory_service", None)
+    if instance is None:
+        instance = MemoryService()
+        _thread_local.memory_service = instance
+        with _registry_lock:
+            _all_memory_services.append(instance)
+    return instance
 
 
 def close_memory_service() -> None:
-    """Close the shared MemoryService created by get_memory_service(), if any (sync contexts)."""
-    global _shared_memory_service
-    if _shared_memory_service is not None:
-        _shared_memory_service.close()
-        _shared_memory_service = None
+    """Close every per-thread MemoryService created by get_memory_service() (sync contexts)."""
+    with _registry_lock:
+        services, _all_memory_services[:] = list(_all_memory_services), []
+    for service in services:
+        service.close()
 
 
 async def aclose_memory_service() -> None:
-    """Close the shared MemoryService created by get_memory_service(), if any (async contexts,
+    """Close every per-thread MemoryService created by get_memory_service() (async contexts,
     e.g. a FastAPI shutdown hook)."""
-    global _shared_memory_service
-    if _shared_memory_service is not None:
-        await _shared_memory_service.aclose()
-        _shared_memory_service = None
+    with _registry_lock:
+        services, _all_memory_services[:] = list(_all_memory_services), []
+    for service in services:
+        await service.aclose()
