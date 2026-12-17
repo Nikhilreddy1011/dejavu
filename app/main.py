@@ -78,10 +78,13 @@ def memory_stats() -> dict:
 
 
 @app.get("/api/memory/patterns")
-def memory_patterns() -> dict:
-    """Recurring failure patterns / risky-change observations Hindsight has consolidated."""
+def memory_patterns(refresh: bool = False) -> dict:
+    """Recurring failure patterns Hindsight has consolidated. Served from a cache
+    (data/patterns_cache.json) unless refresh=true or the cache is empty - the
+    underlying reflect() call is slow, LLM-backed, and not worth rerunning on
+    every tab load."""
     try:
-        return {"patterns": get_memory_service().get_learned_patterns()}
+        return {"patterns": get_memory_service().get_learned_patterns(force_refresh=refresh)}
     except MemoryServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

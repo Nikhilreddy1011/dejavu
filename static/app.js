@@ -405,11 +405,11 @@ async function assessHandler() {
 
 // -------------------------- Learned patterns tab -------------------------- //
 
-async function loadPatterns() {
+async function loadPatterns(forceRefresh = false) {
   const btn = $("patterns-refresh-btn");
   setBusy(btn, true);
   try {
-    const data = await callApi("/api/memory/patterns");
+    const data = await callApi(`/api/memory/patterns${forceRefresh ? "?refresh=true" : ""}`);
     const grid = $("patterns-grid");
     const emptyState = $("patterns-empty-state");
     grid.innerHTML = "";
@@ -520,7 +520,7 @@ function init() {
   $("ff-diagnose-btn").addEventListener("click", diagnoseHandler);
   $("ff-compare-btn").addEventListener("click", compareHandler);
   $("pm-assess-btn").addEventListener("click", assessHandler);
-  $("patterns-refresh-btn").addEventListener("click", loadPatterns);
+  $("patterns-refresh-btn").addEventListener("click", () => loadPatterns(true));
 
   document.querySelectorAll("[data-seed-limit]").forEach((btn) => {
     btn.addEventListener("click", () => seedHandler(btn.dataset.seedLimit));

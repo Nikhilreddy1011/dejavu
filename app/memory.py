@@ -37,6 +37,7 @@ def _status_of(exc: Exception) -> int | None:
     return None
 
 SEED_STATE_PATH = Path(__file__).resolve().parent.parent / "data" / "seed_state.json"
+PATTERNS_CACHE_PATH = Path(__file__).resolve().parent.parent / "data" / "patterns_cache.json"
 
 MISSION = (
     "You are the senior on-call SRE for Acme Pay. You remember every incident, deploy and "
@@ -178,9 +179,15 @@ def _postmortem_content(incident: dict[str, Any]) -> str:
 class MemoryService:
     """Wraps the Hindsight client for Acme Pay's incident memory bank."""
 
-    def __init__(self, config: Settings = settings, state_path: Path = SEED_STATE_PATH) -> None:
+    def __init__(
+        self,
+        config: Settings = settings,
+        state_path: Path = SEED_STATE_PATH,
+        patterns_cache_path: Path = PATTERNS_CACHE_PATH,
+    ) -> None:
         self.bank_id = config.hindsight_bank_id
         self.state_path = state_path
+        self.patterns_cache_path = patterns_cache_path
         self._client = Hindsight(
             base_url=config.hindsight_base_url,
             api_key=config.hindsight_api_key,
@@ -342,7 +349,7 @@ class MemoryService:
             raise MemoryServiceError(f"Reflect failed for query {query!r}: {exc}") from exc
         return res.text
 
-    def get_learned_patterns(self) -> list[dict[str, Any]]:
+    def get_learned_patterns(self, force_refresh: bool = False) -> list[dict[str, Any]]:
         """The most useful recurring patterns Hindsight has found, each citing 2+
         supporting incidents, ranked by how many incidents support it, capped at
         MAX_LEARNED_PATTERNS for the demo.
@@ -352,7 +359,16 @@ class MemoryService:
         per occurrence of a pattern), so clustering them by text similarity can't
         reliably recover true multi-incident patterns. reflect() does the actual
         cross-episode synthesis instead; its cited incident IDs are checked against
-        the bank's real retained incidents to guard against a hallucinated one."""
+        the bank's real retained incidents to guard against a hallucinated one.
+
+        reflect() is a slow, LLM-backed call, so the result is cached to
+        data/patterns_cache.json and served from there unless force_refresh is set
+        (the UI's Refresh button) or the cache is empty."""
+        if not force_refresh:
+            cached = self._read_patterns_cache()
+            if cached:
+                return cached
+
         answer = self.reflect(
             "List every recurring failure pattern you have seen across Acme Pay's incident "
             "history (a pattern is something that caused 2 or more separate incidents). For "
@@ -373,7 +389,7 @@ class MemoryService:
             if len(kept) >= MAX_LEARNED_PATTERNS:
                 break
 
-        return [
+        result = [
             {
                 "text": p["text"],
                 "type": p["type"],
@@ -382,6 +398,21 @@ class MemoryService:
             }
             for p in kept
         ]
+        self._write_patterns_cache(result)
+        return result
+
+    def _read_patterns_cache(self) -> list[dict[str, Any]] | None:
+        if not self.patterns_cache_path.exists():
+            return None
+        try:
+            data = json.loads(self.patterns_cache_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return None
+        return data if isinstance(data, list) and data else None
+
+    def _write_patterns_cache(self, patterns: list[dict[str, Any]]) -> None:
+        self.patterns_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        self.patterns_cache_path.write_text(json.dumps(patterns, indent=2), encoding="utf-8")
 
     def _recalled_observation_patterns(self) -> list[dict[str, Any]]:
         """Fallback for get_learned_patterns(), used only if reflect()'s structured
