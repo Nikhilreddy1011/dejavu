@@ -38,7 +38,7 @@ technical quality 20%, UX 15%, real-world impact 10%.
 
 
 
-\## Hindsight SDK reference (verify against https://hindsight.ai/oss/sdks/python if a call fails)
+\## Hindsight SDK reference (Cloud API base URL: https://api.hindsight.ai — verify calls against https://hindsight.ai/oss/sdks/python if one fails)
 
 client = Hindsight(base\_url=..., api\_key=..., timeout=30.0)
 
