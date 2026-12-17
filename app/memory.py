@@ -226,6 +226,7 @@ class MemoryService:
                 context=f"Deploy record for {deploy['service']}.",
                 document_id=deploy["id"],
                 metadata={"kind": "deploy", "service": deploy["service"]},
+                update_mode="replace",
             )
         except ApiException as exc:
             raise MemoryServiceError(f"Failed to retain deploy {deploy.get('id')}: {exc}") from exc
@@ -245,6 +246,7 @@ class MemoryService:
                     "service": incident["service"],
                     "severity": incident["severity"],
                 },
+                update_mode="replace",
             )
         except ApiException as exc:
             raise MemoryServiceError(f"Failed to retain incident {incident.get('id')}: {exc}") from exc
@@ -264,6 +266,7 @@ class MemoryService:
                     "service": incident["service"],
                     "severity": incident["severity"],
                 },
+                update_mode="replace",
             )
         except ApiException as exc:
             raise MemoryServiceError(f"Failed to retain post-mortem for {incident.get('id')}: {exc}") from exc
@@ -271,8 +274,11 @@ class MemoryService:
 
     # -- recall / reflect ------------------------------------------------------- #
 
-    def recall_similar(self, query: str, k: int = 5) -> list[dict[str, str]]:
-        """Recall the k memories most relevant to `query`, as [{"text", "type"}, ...]."""
+    def recall_similar(self, query: str, k: int = 5) -> list[dict[str, Any]]:
+        """Recall the k memories most relevant to `query`, as
+        [{"text", "type", "document_id", "metadata"}, ...]. `document_id` and `metadata`
+        are extra (beyond the minimal {text, type}) so callers can cite the exact
+        incident/deploy a recalled memory came from."""
         try:
             res = self._client.recall(
                 bank_id=self.bank_id,
@@ -283,7 +289,10 @@ class MemoryService:
             )
         except ApiException as exc:
             raise MemoryServiceError(f"Recall failed for query {query!r}: {exc}") from exc
-        return [{"text": r.text, "type": r.type} for r in res.results[:k]]
+        return [
+            {"text": r.text, "type": r.type, "document_id": r.document_id, "metadata": r.metadata}
+            for r in res.results[:k]
+        ]
 
     def reflect(self, query: str, context: str | None = None) -> str:
         """Ask Hindsight's reflect (an LLM answer grounded in memory) and return its text."""

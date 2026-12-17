@@ -1,14 +1,20 @@
 """FastAPI app: routes and static file serving."""
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.agents import firefighter, learner, premortem
 from app.config import settings
 from app.memory import MemoryService, MemoryServiceError
+from app.schemas import DiagnoseRequest, PremortemRequest, ResolveRequest
 from scripts.seed import run_seed
+
+_executor = ThreadPoolExecutor(max_workers=4)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -67,3 +73,37 @@ def reset_memory() -> dict:
     except MemoryServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {"status": "reset"}
+
+
+@app.post("/api/diagnose")
+def diagnose(req: DiagnoseRequest) -> dict:
+    """Firefighter mode: diagnose an alert, with or without memory."""
+    result = firefighter.diagnose(req.alert_text, req.logs, req.memory_on)
+    return result.model_dump()
+
+
+@app.post("/api/premortem")
+def premortem_endpoint(req: PremortemRequest) -> dict:
+    """Pre-mortem mode: assess the risk of a proposed deploy, with or without memory."""
+    result = premortem.assess(req.pr_title, req.pr_description, req.service, req.planned_time, req.memory_on)
+    return result.model_dump()
+
+
+@app.post("/api/resolve")
+def resolve_endpoint(req: ResolveRequest) -> dict:
+    """Learner mode: draft a post-mortem for a resolved incident and retain it into memory."""
+    try:
+        result = learner.resolve(req.incident, req.actual_root_cause, req.actual_fix)
+    except MemoryServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"id": result["id"], "post_mortem": result["post_mortem"].model_dump()}
+
+
+@app.post("/api/compare")
+async def compare(req: DiagnoseRequest) -> dict:
+    """Run firefighter diagnose with memory ON and OFF in parallel; for the side-by-side demo."""
+    loop = asyncio.get_running_loop()
+    on_future = loop.run_in_executor(_executor, firefighter.diagnose, req.alert_text, req.logs, True)
+    off_future = loop.run_in_executor(_executor, firefighter.diagnose, req.alert_text, req.logs, False)
+    memory_on, memory_off = await asyncio.gather(on_future, off_future)
+    return {"memory_on": memory_on.model_dump(), "memory_off": memory_off.model_dump()}
