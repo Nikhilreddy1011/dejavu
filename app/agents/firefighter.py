@@ -9,10 +9,12 @@ import logging
 from typing import Any
 
 from app.llm import chat_json
-from app.memory import MemoryService, MemoryServiceError
+from app.memory import MemoryServiceError, get_memory_service
 from app.schemas import Diagnosis, EvidenceItem
 
 logger = logging.getLogger("app.agents.firefighter")
+
+MAX_CONFIDENCE_WITHOUT_MEMORY = 0.4
 
 SYSTEM_PROMPT = (
     "You are a senior on-call SRE assistant for Acme Pay, a fintech payments company. "
@@ -20,8 +22,10 @@ SYSTEM_PROMPT = (
     "actionable next steps for the on-call responder. "
     "If relevant history recalled from memory is provided, ground your diagnosis in it: only cite an "
     "incident ID in matched_incidents if it literally appears in that history, and describe the past_fix "
-    "and time_to_resolve it actually reports. If no history is provided, matched_incidents must be an "
-    "empty list and your confidence should be lower. "
+    "and time_to_resolve it actually reports. "
+    "If no history is provided, matched_incidents must be an empty list, your confidence must be at most "
+    f"{MAX_CONFIDENCE_WITHOUT_MEMORY}, and your likely_root_cause must explicitly say this diagnosis relies "
+    "on no historical evidence. "
     "Never recommend restarting the ledger-db primary without explicit human approval, even if a past "
     "incident was fixed that way."
 )
@@ -50,7 +54,11 @@ def _build_user_prompt(alert_text: str, logs: list[str], memory_context: str | N
     if memory_context is not None:
         parts.append(f"\nRelevant history recalled from memory:\n{memory_context}")
     else:
-        parts.append("\nNo memory/history is available for this request; diagnose from the alert and logs alone.")
+        parts.append(
+            "\nNo memory/history is available for this request; diagnose from the alert and logs alone. "
+            f"Your confidence must be at most {MAX_CONFIDENCE_WITHOUT_MEMORY}, and likely_root_cause must "
+            "explicitly state that there is no historical evidence available."
+        )
     return "\n".join(parts)
 
 
@@ -61,7 +69,7 @@ def diagnose(alert_text: str, logs: list[str], memory_on: bool) -> Diagnosis:
     memory_context: str | None = None
 
     if memory_on:
-        memory = MemoryService()
+        memory = get_memory_service()
         query = f"{alert_text}\n" + "\n".join(logs[:10])
         try:
             evidence = memory.recall_similar(query, k=6)
@@ -86,5 +94,6 @@ def diagnose(alert_text: str, logs: list[str], memory_on: bool) -> Diagnosis:
     if not memory_on:
         result.matched_incidents = []
         result.estimated_time_saved_minutes = 0
+        result.confidence = min(result.confidence, MAX_CONFIDENCE_WITHOUT_MEMORY)
 
     return result

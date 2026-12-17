@@ -19,9 +19,9 @@ def mock_memory_service(monkeypatch):
         {"text": "INC-0401: pool shrink caused ledger-db timeouts", "type": "world", "document_id": "INC-0401"},
     ]
     mock_instance.reflect.return_value = "INC-0401 matches: a DB pool shrink caused this exact symptom."
-    mock_cls = MagicMock(return_value=mock_instance)
-    monkeypatch.setattr(firefighter, "MemoryService", mock_cls)
-    return mock_cls, mock_instance
+    mock_getter = MagicMock(return_value=mock_instance)
+    monkeypatch.setattr(firefighter, "get_memory_service", mock_getter)
+    return mock_getter, mock_instance
 
 
 @pytest.fixture
@@ -32,11 +32,11 @@ def mock_chat_json(monkeypatch):
 
 
 def test_memory_on_recalls_and_reflects(mock_memory_service, mock_chat_json):
-    mock_cls, mock_instance = mock_memory_service
+    mock_getter, mock_instance = mock_memory_service
 
     result = firefighter.diagnose("alert text", ["log line 1"], memory_on=True)
 
-    mock_cls.assert_called_once()
+    mock_getter.assert_called_once()
     mock_instance.recall_similar.assert_called_once()
     mock_instance.reflect.assert_called_once()
     assert result.memory_used is True
@@ -49,18 +49,22 @@ def test_memory_on_recalls_and_reflects(mock_memory_service, mock_chat_json):
 
 
 def test_memory_off_never_touches_hindsight(mock_memory_service, mock_chat_json):
-    mock_cls, mock_instance = mock_memory_service
+    mock_getter, mock_instance = mock_memory_service
 
     result = firefighter.diagnose("alert text", ["log line 1"], memory_on=False)
 
-    mock_cls.assert_not_called()
+    mock_getter.assert_not_called()
     mock_instance.recall_similar.assert_not_called()
     mock_instance.reflect.assert_not_called()
     assert result.memory_used is False
     assert result.evidence == []
     assert result.matched_incidents == []
     assert result.estimated_time_saved_minutes == 0
+    # mock_chat_json returns confidence=0.8; with no memory, code must clamp it down.
+    assert result.confidence == firefighter.MAX_CONFIDENCE_WITHOUT_MEMORY
 
-    # the prompt sent to the LLM must NOT contain any recalled/history context
+    # the prompt sent to the LLM must NOT contain any recalled/history context, and must
+    # tell the model to cap its own confidence and say so explicitly
     user_prompt = mock_chat_json.call_args.args[1]
     assert "No memory/history is available" in user_prompt
+    assert "no historical evidence" in user_prompt

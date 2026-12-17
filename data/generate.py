@@ -1115,20 +1115,21 @@ def build_demo_scenarios(rng: random.Random, people: list[str]) -> dict[str, Any
 
     safe_pr_ts = datetime(2026, 12, 15, 11, 0, tzinfo=IST)  # a Tuesday
     safe_pr = {
-        "name": "safe_pr_notification_service_template_update",
-        "description": "Pre-mortem holdout: a low-risk notification-service change (new email template, "
-                        "no config/DB/cache/key changes, deployed mid-week with tests). Should score low-risk.",
+        "name": "safe_pr_auth_service_log_wording",
+        "description": "Pre-mortem holdout: a trivially low-risk auth-service change (log message wording "
+                        "only, no config/DB/cache/key/schema changes, deployed mid-week), on a service/topic "
+                        "with no related incident history in the seeded dataset. Should score low-risk.",
         "kind": "premortem_pr",
-        "service": "notification-service",
+        "service": "auth-service",
         "author": author2,
         "timestamp": iso(safe_pr_ts),
-        "pr_title": "Add new receipt email template for split payments",
-        "pr_description": "Adds an HTML/text email template for the new split-payment receipt flow. Pure "
-                           "templating change behind an existing feature flag; no changes to config, caches, "
-                           "connection pools, or signing keys. Covered by 6 new snapshot tests.",
-        "files_changed": ["notification_service/templates/split_payment_receipt.html",
-                           "notification_service/templates/split_payment_receipt.txt",
-                           "notification_service/tests/test_split_payment_receipt.py"],
+        "pr_title": "Clarify log message wording in login failure handler",
+        "pr_description": "Purely cosmetic: rewords two log lines in the login-failure handler for clarity "
+                           "in Datadog (e.g. 'invalid creds' -> 'invalid credentials supplied'). Only string "
+                           "literals inside log statements change - no behavior, config, schema, dependency, "
+                           "connection-pool, cache, or signing-key changes. Log level and fields are "
+                           "unchanged, so no new tests are needed.",
+        "files_changed": ["auth-service/src/routes/login.js"],
         "config_changes": {},
         "expected_risk": "low",
         "expected_pattern": None,

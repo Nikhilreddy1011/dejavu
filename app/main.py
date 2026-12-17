@@ -2,6 +2,7 @@
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -10,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.agents import firefighter, learner, premortem
 from app.config import settings
-from app.memory import MemoryService, MemoryServiceError
+from app.memory import MemoryServiceError, aclose_memory_service, get_memory_service
 from app.schemas import DiagnoseRequest, PremortemRequest, ResolveRequest
 from scripts.seed import run_seed
 
@@ -18,7 +19,16 @@ _executor = ThreadPoolExecutor(max_workers=4)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
-app = FastAPI(title="DéjàVu")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """The app shares one MemoryService (one Hindsight client) across all requests;
+    close its HTTP session on shutdown instead of leaking it per-request."""
+    yield
+    await aclose_memory_service()
+
+
+app = FastAPI(title="DéjàVu", lifespan=lifespan)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -51,7 +61,7 @@ def seed_memory(limit: int | None = None) -> dict:
 def memory_stats() -> dict:
     """Local seed-progress counts plus Hindsight's own memory-unit total."""
     try:
-        return MemoryService().get_stats()
+        return get_memory_service().get_stats()
     except MemoryServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -60,7 +70,7 @@ def memory_stats() -> dict:
 def memory_patterns() -> dict:
     """Recurring failure patterns / risky-change observations Hindsight has consolidated."""
     try:
-        return {"patterns": MemoryService().get_learned_patterns()}
+        return {"patterns": get_memory_service().get_learned_patterns()}
     except MemoryServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -69,7 +79,7 @@ def memory_patterns() -> dict:
 def reset_memory() -> dict:
     """Delete and recreate the Acme Pay memory bank (for demo resets)."""
     try:
-        MemoryService().reset_bank()
+        get_memory_service().reset_bank()
     except MemoryServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {"status": "reset"}

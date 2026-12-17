@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.llm import chat_json
-from app.memory import MemoryService
+from app.memory import get_memory_service
 from app.schemas import IncidentInput, PostMortemDraft
 
 logger = logging.getLogger("app.agents.learner")
@@ -68,7 +68,7 @@ def resolve(incident_input: IncidentInput, actual_root_cause: str, actual_fix: s
         "post_mortem": post_mortem_text,
     }
 
-    memory = MemoryService()
+    memory = get_memory_service()
     memory.retain_incident(incident_record)
 
     now_iso = datetime.now(tz=timezone.utc).isoformat()

@@ -63,12 +63,14 @@ class RiskAssessment(BaseModel):
     """Pre-mortem-mode output: how risky a proposed deploy looks, given history."""
 
     risk_level: Literal["low", "medium", "high"] = "medium"
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     reasons: list[str] = Field(
         default_factory=lambda: ["Unable to assess risk automatically; defaulting to medium risk pending human review."]
     )
     similar_past_changes: list[SimilarPastChange] = Field(default_factory=list)
     recommendation: Literal["ship", "ship_with_guardrails", "delay"] = "delay"
     rollback_plan: str = "No rollback plan could be generated automatically; prepare a manual rollback before shipping."
+    memory_used: bool = False
     evidence: list[EvidenceItem] = Field(default_factory=list)
 
 

@@ -365,3 +365,52 @@ class MemoryService:
         counts = state.setdefault("counts", {})
         counts[kind] = counts.get(kind, 0) + 1
         self._write_seed_state(state)
+
+    # -- lifecycle ------------------------------------------------------------ #
+
+    def close(self) -> None:
+        """Close the underlying Hindsight client's HTTP session (sync contexts:
+        scripts, tests). Call this once when done with this MemoryService - not
+        after every request, since the client is meant to be reused."""
+        self._client.close()
+
+    async def aclose(self) -> None:
+        """Close the underlying Hindsight client's HTTP session (async contexts,
+        e.g. a FastAPI shutdown hook, where it can actually be awaited)."""
+        await self._client.aclose()
+
+    def __enter__(self) -> "MemoryService":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+
+_shared_memory_service: MemoryService | None = None
+
+
+def get_memory_service() -> MemoryService:
+    """A process-wide MemoryService, so every caller (agents, routes, scripts)
+    reuses one Hindsight client/HTTP session instead of opening (and leaking) a
+    new one per call. Call close_memory_service() once at shutdown."""
+    global _shared_memory_service
+    if _shared_memory_service is None:
+        _shared_memory_service = MemoryService()
+    return _shared_memory_service
+
+
+def close_memory_service() -> None:
+    """Close the shared MemoryService created by get_memory_service(), if any (sync contexts)."""
+    global _shared_memory_service
+    if _shared_memory_service is not None:
+        _shared_memory_service.close()
+        _shared_memory_service = None
+
+
+async def aclose_memory_service() -> None:
+    """Close the shared MemoryService created by get_memory_service(), if any (async contexts,
+    e.g. a FastAPI shutdown hook)."""
+    global _shared_memory_service
+    if _shared_memory_service is not None:
+        await _shared_memory_service.aclose()
+        _shared_memory_service = None

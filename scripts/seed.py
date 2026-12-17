@@ -22,7 +22,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.memory import MemoryService  # noqa: E402
+from app.memory import close_memory_service, get_memory_service  # noqa: E402
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 HISTORY_PATH = DATA_DIR / "acme_pay.json"
@@ -74,7 +74,7 @@ def run_seed(limit: int | None = None, reset: bool = False, show_progress: bool 
     the memory bank's resulting stats.
     """
     data = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
-    memory = MemoryService()
+    memory = get_memory_service()
 
     if reset:
         memory.reset_bank()
@@ -109,8 +109,12 @@ def main() -> None:
                          help="Delete and recreate the bank before seeding.")
     args = parser.parse_args()
 
-    result = run_seed(limit=args.limit, reset=args.reset, show_progress=True)
-    print(json.dumps(result, indent=2))
+    try:
+        result = run_seed(limit=args.limit, reset=args.reset, show_progress=True)
+        print(json.dumps(result, indent=2))
+    finally:
+        # This CLI process is short-lived; close the shared client before exiting.
+        close_memory_service()
 
 
 if __name__ == "__main__":
