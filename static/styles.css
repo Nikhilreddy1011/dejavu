@@ -475,7 +475,32 @@ main { padding: 28px 32px 64px; max-width: 1280px; margin: 0 auto; }
 
 /* ---------------------------- Compare view ---------------------------- */
 
+/* --header-offset is set from JS to the sticky header's real height, so a
+   scrollIntoView on these cards lands below it instead of under it. */
+:root { --header-offset: 100px; }
+
+.compare-card,
+.result-card {
+  scroll-margin-top: var(--header-offset);
+}
+
 .compare-card { margin-top: 4px; }
+
+.compare-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  border-radius: var(--radius-sm);
+  background: var(--memory-dim);
+  color: var(--memory);
+  font-size: 14px;
+}
+.compare-summary strong { color: #fff; }
+.compare-summary-sep { opacity: 0.5; margin: 0 2px; }
+
 .compare-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

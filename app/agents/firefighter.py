@@ -23,6 +23,11 @@ SYSTEM_PROMPT = (
     "If relevant history recalled from memory is provided, ground your diagnosis in it: only cite an "
     "incident ID in matched_incidents if it literally appears in that history, and describe the past_fix "
     "and time_to_resolve it actually reports. "
+    "List EVERY distinct past incident ID in the recalled history whose symptoms or root cause match this "
+    "alert - not just the single closest one. If the history shows the same underlying pattern (e.g. the "
+    "same kind of config change causing the same kind of failure) across 3 or 4 different incidents, "
+    "matched_incidents must include all of them, each with its own similarity_reason, past_fix, and "
+    "time_to_resolve; do not stop at the first or best match. "
     "If no history is provided, matched_incidents must be an empty list, your confidence must be at most "
     f"{MAX_CONFIDENCE_WITHOUT_MEMORY}, and your likely_root_cause must explicitly say this diagnosis relies "
     "on no historical evidence. "
@@ -72,7 +77,7 @@ def diagnose(alert_text: str, logs: list[str], memory_on: bool) -> Diagnosis:
         memory = get_memory_service()
         query = f"{alert_text}\n" + "\n".join(logs[:10])
         try:
-            evidence = memory.recall_similar(query, k=6)
+            evidence = memory.recall_similar(query, k=10)
         except MemoryServiceError as exc:
             logger.warning("firefighter: recall_similar failed, continuing without it: %s", exc)
             evidence = []

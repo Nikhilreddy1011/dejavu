@@ -263,6 +263,22 @@ function getFirefighterInput() {
   return { alertText, logs };
 }
 
+function renderCompareSummary(diagOff, diagOn, mountEl) {
+  const matched = (diagOn.matched_incidents || []).length;
+  const offPct = Math.round((diagOff.confidence ?? 0) * 100);
+  const onPct = Math.round((diagOn.confidence ?? 0) * 100);
+  const timeSaved = diagOn.estimated_time_saved_minutes || 0;
+
+  const parts = [
+    matched
+      ? `Memory found <strong>${matched}</strong> past incident${matched === 1 ? "" : "s"}`
+      : "Memory found no matching past incidents",
+    `confidence <strong>${offPct}% → ${onPct}%</strong>`,
+    `<strong>~${timeSaved} min</strong> saved`,
+  ];
+  mountEl.innerHTML = parts.join(' <span class="compare-summary-sep">·</span> ');
+}
+
 async function diagnoseHandler() {
   const { alertText, logs } = getFirefighterInput();
   if (!alertText) {
@@ -308,8 +324,9 @@ async function compareHandler() {
     `;
     renderDiagnosis(result.memory_off, $("compare-off"));
     renderDiagnosis(result.memory_on, $("compare-on"));
+    renderCompareSummary(result.memory_off, result.memory_on, $("ff-compare-summary"));
     $("ff-compare-card").classList.remove("hidden");
-    $("ff-compare-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("ff-compare-card").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) {
     showToast(err.message, "error");
   } finally {
@@ -511,11 +528,19 @@ async function resetHandler() {
 
 // -------------------------- wire-up -------------------------- //
 
+function updateHeaderOffset() {
+  const header = document.querySelector(".app-header");
+  if (!header) return;
+  document.documentElement.style.setProperty("--header-offset", `${header.offsetHeight + 16}px`);
+}
+
 function init() {
   initTabs();
   initMemoryToggle();
   loadDemoScenarios();
   refreshMemoryCounter();
+  updateHeaderOffset();
+  window.addEventListener("resize", updateHeaderOffset);
 
   $("ff-diagnose-btn").addEventListener("click", diagnoseHandler);
   $("ff-compare-btn").addEventListener("click", compareHandler);

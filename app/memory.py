@@ -64,6 +64,59 @@ MAX_LEARNED_PATTERNS = 8
 NEAR_DUPLICATE_TEXT_RATIO = 0.6
 NEAR_DUPLICATE_MIN_ID_OVERLAP = 0.5
 
+DATASET_PATH = Path(__file__).resolve().parent.parent / "data" / "acme_pay.json"
+_KEYWORD_WORD_RE = re.compile(r"[a-z][a-z0-9]{3,}")
+_KEYWORD_STOPWORDS = {
+    "the", "a", "an", "on", "to", "of", "in", "due", "and", "or", "for", "with", "was", "were",
+    "is", "are", "occurred", "incident", "incidents", "caused", "causing", "severity", "this",
+    "that", "root", "cause", "at", "by", "from", "as", "it", "its", "after", "during", "when",
+    "which", "resulted", "result", "leading", "led", "error", "errors", "service", "services",
+    "per", "than", "once", "not", "into", "over", "out",
+}
+_incident_keywords_cache: dict[str, set[str]] | None = None
+
+
+def _keywords(text: str) -> set[str]:
+    return {w for w in _KEYWORD_WORD_RE.findall(text.lower()) if w not in _KEYWORD_STOPWORDS}
+
+
+def _incident_keywords() -> dict[str, set[str]]:
+    """Significant keywords from each dataset incident's own root_cause/alert_text,
+    lazily loaded once per process - the ground truth get_learned_patterns() checks
+    a reflect()-cited incident against, to catch one grouped into the wrong pattern."""
+    global _incident_keywords_cache
+    if _incident_keywords_cache is None:
+        try:
+            data = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            _incident_keywords_cache = {}
+        else:
+            _incident_keywords_cache = {
+                inc["id"]: _keywords(f"{inc.get('root_cause', '')} {inc.get('alert_text', '')}")
+                for inc in data.get("incidents", [])
+            }
+    return _incident_keywords_cache
+
+
+def _filter_ids_by_root_cause(pattern_text: str, incident_ids: list[str]) -> list[str]:
+    """Drop a cited incident ID whose own root cause/alert text (per data/acme_pay.json)
+    shares not one significant keyword with the pattern's description - reflect() can
+    group an unrelated incident into an otherwise-real pattern (e.g. citing a
+    notification-service template-schema incident under a JWT-rotation pattern just
+    because both happen to involve auth-service). An ID we have no dataset record for
+    (e.g. a live incident retained by the learner, not from the seed dataset) is kept,
+    since there's nothing to check it against."""
+    index = _incident_keywords()
+    if not index:
+        return incident_ids
+    pattern_kw = _keywords(pattern_text)
+    kept = []
+    for incident_id in incident_ids:
+        incident_kw = index.get(incident_id)
+        if incident_kw is None or pattern_kw & incident_kw:
+            kept.append(incident_id)
+    return kept
+
 
 def _parse_pattern_lines(answer: str, valid_incident_ids: set[str]) -> list[dict[str, Any]]:
     """Parse reflect()'s "PATTERN: ... | INCIDENTS: ..." lines, keeping only incident
@@ -377,6 +430,21 @@ class MemoryService:
         )
         valid_incident_ids = self._document_ids_by_kind("incident") or set()
         patterns = _parse_pattern_lines(answer, valid_incident_ids)
+
+        if patterns:
+            # Drop any cited incident whose own root cause doesn't actually support
+            # this pattern, and the whole pattern if that leaves fewer than 2 incidents.
+            # Only applies here: _recalled_observation_patterns()'s raw single-incident
+            # facts below are always self-consistent (the text IS that incident's own),
+            # and could never pass a 2+ check - it's the last-resort fallback, not
+            # something to filter down to nothing.
+            grounded: list[dict[str, Any]] = []
+            for p in patterns:
+                p["incident_ids"] = _filter_ids_by_root_cause(p["text"], p["incident_ids"])
+                if len(p["incident_ids"]) >= 2:
+                    grounded.append(p)
+            patterns = grounded
+
         if not patterns:
             patterns = self._recalled_observation_patterns()
 
