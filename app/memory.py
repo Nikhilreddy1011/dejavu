@@ -8,7 +8,9 @@ this was built against (hindsight-client 1.3.2).
 
 from __future__ import annotations
 
+import difflib
 import json
+import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,6 +56,43 @@ DB_RESTART_DIRECTIVE_CONTENT = (
 
 RECALL_TYPES = ["world", "experience", "observation"]
 PATTERN_QUERIES = ["recurring failure patterns", "risky changes"]
+
+INCIDENT_ID_RE = re.compile(r"INC-\d{4}")
+PATTERN_LINE_RE = re.compile(r"PATTERN:\s*(?P<desc>.+?)\s*\|\s*INCIDENTS:\s*(?P<ids>.+)", re.IGNORECASE)
+MAX_LEARNED_PATTERNS = 8
+NEAR_DUPLICATE_TEXT_RATIO = 0.6
+NEAR_DUPLICATE_MIN_ID_OVERLAP = 0.5
+
+
+def _parse_pattern_lines(answer: str, valid_incident_ids: set[str]) -> list[dict[str, Any]]:
+    """Parse reflect()'s "PATTERN: ... | INCIDENTS: ..." lines, keeping only incident
+    IDs that are actually retained (guards against a hallucinated one) and only
+    patterns that still cite 2+ real incidents after that filter."""
+    patterns: list[dict[str, Any]] = []
+    for line in answer.splitlines():
+        match = PATTERN_LINE_RE.match(line.strip())
+        if not match:
+            continue
+        cited_ids = set(INCIDENT_ID_RE.findall(match.group("ids")))
+        incident_ids = sorted(cited_ids & valid_incident_ids) if valid_incident_ids else sorted(cited_ids)
+        if len(incident_ids) < 2:
+            continue
+        patterns.append({"text": match.group("desc").strip(), "type": "pattern", "incident_ids": incident_ids})
+    return patterns
+
+
+def _is_near_duplicate(candidate: dict[str, Any], existing: dict[str, Any]) -> bool:
+    """True if `candidate` is close enough to `existing` to skip - Hindsight's two
+    pattern queries often surface the same underlying pattern phrased almost
+    identically. Incident IDs are the stronger signal: if both cite incidents but
+    barely overlap, they're different patterns regardless of wording similarity."""
+    candidate_ids, existing_ids = set(candidate["incident_ids"]), set(existing["incident_ids"])
+    if candidate_ids and existing_ids:
+        overlap = len(candidate_ids & existing_ids) / len(candidate_ids | existing_ids)
+        if overlap < NEAR_DUPLICATE_MIN_ID_OVERLAP:
+            return False
+    ratio = difflib.SequenceMatcher(None, candidate["text"].lower(), existing["text"].lower()).ratio()
+    return ratio >= NEAR_DUPLICATE_TEXT_RATIO
 
 
 class MemoryServiceError(RuntimeError):
@@ -303,10 +342,53 @@ class MemoryService:
             raise MemoryServiceError(f"Reflect failed for query {query!r}: {exc}") from exc
         return res.text
 
-    def get_learned_patterns(self) -> list[dict[str, str]]:
-        """Recall consolidated observations about recurring patterns and risky changes, deduped."""
-        seen: set[str] = set()
-        patterns: list[dict[str, str]] = []
+    def get_learned_patterns(self) -> list[dict[str, Any]]:
+        """The most useful recurring patterns Hindsight has found, each citing 2+
+        supporting incidents, ranked by how many incidents support it, capped at
+        MAX_LEARNED_PATTERNS for the demo.
+
+        Raw "observation"-type recall results in this bank are per-incident facts
+        (each cites one incident, since the dataset deliberately varies wording
+        per occurrence of a pattern), so clustering them by text similarity can't
+        reliably recover true multi-incident patterns. reflect() does the actual
+        cross-episode synthesis instead; its cited incident IDs are checked against
+        the bank's real retained incidents to guard against a hallucinated one."""
+        answer = self.reflect(
+            "List every recurring failure pattern you have seen across Acme Pay's incident "
+            "history (a pattern is something that caused 2 or more separate incidents). For "
+            "each pattern, reply on its own line in exactly this format: "
+            "PATTERN: <one sentence description> | INCIDENTS: <comma-separated incident IDs>"
+        )
+        valid_incident_ids = self._document_ids_by_kind("incident") or set()
+        patterns = _parse_pattern_lines(answer, valid_incident_ids)
+        if not patterns:
+            patterns = self._recalled_observation_patterns()
+
+        patterns.sort(key=lambda p: len(p["incident_ids"]), reverse=True)
+        kept: list[dict[str, Any]] = []
+        for candidate in patterns:
+            if any(_is_near_duplicate(candidate, existing) for existing in kept):
+                continue
+            kept.append(candidate)
+            if len(kept) >= MAX_LEARNED_PATTERNS:
+                break
+
+        return [
+            {
+                "text": p["text"],
+                "type": p["type"],
+                "incident_ids": p["incident_ids"],
+                "incident_count": len(p["incident_ids"]),
+            }
+            for p in kept
+        ]
+
+    def _recalled_observation_patterns(self) -> list[dict[str, Any]]:
+        """Fallback for get_learned_patterns(), used only if reflect()'s structured
+        answer can't be parsed into any pattern citing 2+ incidents: the raw recalled
+        observations, which are usually single-incident facts in this bank."""
+        seen_text: set[str] = set()
+        candidates: list[dict[str, Any]] = []
         for query in PATTERN_QUERIES:
             try:
                 res = self._client.recall(
@@ -319,23 +401,30 @@ class MemoryService:
             except ApiException as exc:
                 raise MemoryServiceError(f"Pattern recall failed for query {query!r}: {exc}") from exc
             for r in res.results:
-                if r.text not in seen:
-                    seen.add(r.text)
-                    patterns.append({"text": r.text, "type": r.type})
-        return patterns
+                if r.text in seen_text:
+                    continue
+                seen_text.add(r.text)
+                incident_ids = sorted(set(INCIDENT_ID_RE.findall(r.text)))
+                candidates.append({"text": r.text, "type": r.type, "incident_ids": incident_ids})
+        return candidates
 
     # -- stats / local seed-progress tracking --------------------------------- #
+
+    def _document_ids_by_kind(self, kind: str) -> set[str] | None:
+        """IDs of retained documents whose metadata["kind"] == kind (e.g. "incident")."""
+        try:
+            resp = self._client.list_documents(bank_id=self.bank_id, limit=500)
+        except ApiException:
+            return None
+        return {d.id for d in resp.items if (d.document_metadata or {}).get("kind") == kind}
 
     def count_documents_by_kind(self, kind: str) -> int | None:
         """Count distinct retained documents whose metadata["kind"] == kind (e.g. "incident").
         This is what the UI's "Incidents remembered" counter uses - it reflects the bank's
         actual current documents, unlike local_counts, which is a running tally of retain
         calls made and double-counts a document that was seeded, then replaced."""
-        try:
-            resp = self._client.list_documents(bank_id=self.bank_id, limit=500)
-        except ApiException:
-            return None
-        return sum(1 for d in resp.items if (d.document_metadata or {}).get("kind") == kind)
+        ids = self._document_ids_by_kind(kind)
+        return None if ids is None else len(ids)
 
     def get_stats(self) -> dict[str, Any]:
         """Local seed-progress counts, plus Hindsight's own counts if reachable."""

@@ -405,11 +405,6 @@ async function assessHandler() {
 
 // -------------------------- Learned patterns tab -------------------------- //
 
-function extractIncidentIds(text) {
-  const matches = text.match(/INC-\d{4}/g) || [];
-  return [...new Set(matches)];
-}
-
 async function loadPatterns() {
   const btn = $("patterns-refresh-btn");
   setBusy(btn, true);
@@ -426,13 +421,17 @@ async function loadPatterns() {
     emptyState.classList.add("hidden");
 
     data.patterns.forEach((p) => {
-      const ids = extractIncidentIds(p.text);
+      const ids = p.incident_ids || [];
+      const count = p.incident_count ?? ids.length;
       const idsHtml = ids.map((id) => `<span class="chip plain">${escapeHtml(id)}</span>`).join("")
         || `<span class="chip plain">no incident IDs cited</span>`;
       const card = document.createElement("div");
       card.className = "pattern-card";
       card.innerHTML = `
-        <div class="pattern-type">${escapeHtml(p.type)}</div>
+        <div class="pattern-card-head">
+          <span class="pattern-type">${escapeHtml(p.type)}</span>
+          <span class="pattern-support">seen in ${count} incident${count === 1 ? "" : "s"}</span>
+        </div>
         <p class="pattern-text">${escapeHtml(p.text)}</p>
         <div class="pattern-ids">${idsHtml}</div>
       `;
