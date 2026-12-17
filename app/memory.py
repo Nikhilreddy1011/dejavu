@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import logging
 import re
 import threading
 from datetime import datetime, timezone
@@ -21,6 +22,8 @@ from hindsight_client import Hindsight
 from hindsight_client_api.exceptions import ApiException, NotFoundException
 
 from app.config import Settings, settings
+
+logger = logging.getLogger("app.memory")
 
 # Most Hindsight operations (recall, reflect, retain, directives) go through the
 # generated OpenAPI client and raise ApiException/NotFoundException. A few bank-config
@@ -510,10 +513,15 @@ class MemoryService:
     # -- stats / local seed-progress tracking --------------------------------- #
 
     def _document_ids_by_kind(self, kind: str) -> set[str] | None:
-        """IDs of retained documents whose metadata["kind"] == kind (e.g. "incident")."""
+        """IDs of retained documents whose metadata["kind"] == kind (e.g. "incident").
+        None if Hindsight couldn't be reached. Catches any exception, not just
+        ApiException: a connection-level failure (timeout, DNS, the aiohttp
+        session/event-loop binding issue) raises something else entirely, and this
+        call must degrade on its own rather than ever take down get_stats()."""
         try:
             resp = self._client.list_documents(bank_id=self.bank_id, limit=500)
-        except ApiException:
+        except Exception as exc:
+            logger.warning("Failed to list documents for bank '%s': %s", self.bank_id, exc)
             return None
         return {d.id for d in resp.items if (d.document_metadata or {}).get("kind") == kind}
 
@@ -526,18 +534,30 @@ class MemoryService:
         return None if ids is None else len(ids)
 
     def get_stats(self) -> dict[str, Any]:
-        """Local seed-progress counts, plus Hindsight's own counts if reachable."""
+        """Local seed-progress counts, plus Hindsight's own counts if reachable.
+
+        The purely-local fields (bank_id, local_counts, last_seeded_at) are set
+        first and can never fail. incidents_remembered and
+        hindsight_total_memory_units each call Hindsight and are each allowed to
+        degrade to None on their own - they used to live inside one dict literal,
+        so a single flaky Hindsight call (list_documents, computing
+        incidents_remembered) raised before the dict literal finished evaluating,
+        losing even the local fields and leaving the whole response unset; that's
+        what left the Memory Timeline tab stuck on "-" after a transient Hindsight
+        hiccup, even though the header's own earlier, separate call had already
+        succeeded."""
         state = self._read_seed_state()
         stats: dict[str, Any] = {
             "bank_id": self.bank_id,
             "local_counts": state.get("counts", {}),
             "last_seeded_at": state.get("last_seeded_at"),
-            "incidents_remembered": self.count_documents_by_kind("incident"),
         }
+        stats["incidents_remembered"] = self.count_documents_by_kind("incident")
         try:
             total_resp = self._client.list_memories(bank_id=self.bank_id, limit=1)
             stats["hindsight_total_memory_units"] = total_resp.total
-        except ApiException as exc:
+        except Exception as exc:
+            logger.warning("Failed to list memories for bank '%s': %s", self.bank_id, exc)
             stats["hindsight_total_memory_units"] = None
             stats["hindsight_error"] = str(exc)
         return stats

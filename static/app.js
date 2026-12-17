@@ -468,10 +468,18 @@ async function loadPatterns(forceRefresh = false) {
 
 // -------------------------- Memory timeline tab -------------------------- //
 
+const STAT_IDS = ["stat-bank", "stat-incidents", "stat-units", "stat-last-seeded"];
+
 async function refreshStats() {
+  // list_documents/list_memories are cold, uncached network calls (each can take
+  // several seconds on a fresh server) - show "…" instead of leaving the stale "—"
+  // placeholder sitting there with no sign anything is happening.
+  STAT_IDS.forEach((id) => { $(id).textContent = "…"; });
+
   const stats = await refreshMemoryCounter();
   if (!stats) {
     showToast("Couldn't load memory stats.", "error");
+    STAT_IDS.forEach((id) => { $(id).textContent = "—"; });
     return;
   }
   $("stat-bank").textContent = stats.bank_id || "—";
